@@ -370,6 +370,45 @@ struct Observation {
     head: Option<HeadPose>,
 }
 
+impl Observation {
+    fn gate_limb_support(&mut self, threshold: f32) {
+        let floor = f64::from(threshold.max(0.55));
+        for (side, joints) in [
+            (Some("left"), [11, 12, 13]),
+            (Some("right"), [14, 15, 16]),
+            (None, [4, 5, 6]),
+            (None, [1, 2, 3]),
+        ] {
+            let supported = joints
+                .iter()
+                .filter(|&&i| {
+                    let [x, y] = self.pixels[i];
+                    self.pixel_scores[i].is_finite()
+                        && self.pixel_scores[i] >= floor
+                        && x.is_finite()
+                        && y.is_finite()
+                        && x >= 0.0
+                        && y >= 0.0
+                        && x < f64::from(self.size.width)
+                        && y < f64::from(self.size.height)
+                })
+                .count();
+            if supported < 2 {
+                // Keep the shoulder/hip as torso evidence, but remove all
+                // constraints that could articulate this unsupported limb.
+                for i in [joints[1], joints[2]] {
+                    self.scores[i] = 0.0;
+                    self.pixel_scores[i] = 0.0;
+                }
+                // A hand detection must not bypass the arm support gate.
+                if let Some(side) = side {
+                    self.hands.retain(|hand| hand.side != side);
+                }
+            }
+        }
+    }
+}
+
 fn is_upper(obs: &Observation) -> bool {
     obs.scores[..8].iter().all(|s| *s == 0.0)
 }
@@ -1948,7 +1987,7 @@ impl TwinRecorder {
             }
         });
         let torso = self.next_torso_scale.take();
-        let obs = Observation {
+        let mut obs = Observation {
             ear_head: pose.ear_head,
             head_radius: head_radius_measurement(pose, points),
             frame,
@@ -2002,6 +2041,7 @@ impl TwinRecorder {
             hands: hands.to_vec(),
             head,
         };
+        obs.gate_limb_support(threshold);
         if obs.points.iter().any(|p| !p.iter().all(|x| x.is_finite()))
             || (obs.scores.iter().filter(|&&s| s > 0.0).count() < 4
                 && !(is_upper(&obs) && obs.scores[11].min(obs.scores[14]) >= 0.5)
@@ -2928,6 +2968,57 @@ mod tests {
             head: None,
         }
     }
+    #[test]
+    fn limb_support_requires_two_confident_image_joints() {
+        for joints in [[11, 12, 13], [14, 15, 16], [4, 5, 6], [1, 2, 3]] {
+            for mask in 0u32..8 {
+                let mut obs = observation(0, &pose());
+                obs.pixels.fill([320.0, 240.0]);
+                for (bit, &i) in joints.iter().enumerate() {
+                    obs.pixel_scores[i] = if mask & (1 << bit) != 0 { 0.9 } else { 0.1 };
+                }
+                let before = obs.clone();
+                obs.gate_limb_support(0.3);
+                for i in 0..N {
+                    if mask.count_ones() < 2 && joints[1..].contains(&i) {
+                        assert_eq!(obs.scores[i], 0.0);
+                        assert_eq!(obs.pixel_scores[i], 0.0);
+                    } else {
+                        assert_eq!(obs.scores[i], before.scores[i]);
+                        assert_eq!(obs.pixel_scores[i], before.pixel_scores[i]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn limb_support_rejects_offscreen_joints_and_respects_threshold() {
+        let mut obs = observation(0, &pose());
+        obs.pixels.fill([320.0, 240.0]);
+        obs.pixel_scores[11] = 0.0;
+        obs.pixels[12][0] = 640.0;
+        obs.hands = ["left", "right"]
+            .map(|side| HandPose {
+                side: side.into(),
+                confidence: 0.99,
+                image_landmarks: [[320.0, 240.0]; 21],
+                world_landmarks: [[0.0; 3]; 21],
+            })
+            .to_vec();
+        obs.gate_limb_support(0.3);
+        assert_eq!(obs.scores[13], 0.0);
+        assert_eq!(obs.hands.len(), 1);
+        assert_eq!(obs.hands[0].side, "right");
+
+        let mut obs = observation(0, &pose());
+        obs.pixels.fill([320.0, 240.0]);
+        obs.pixel_scores[11] = 0.0;
+        obs.pixel_scores[12] = 0.7;
+        obs.gate_limb_support(0.8);
+        assert_eq!(obs.scores[13], 0.0);
+    }
+
     fn pose() -> Pose {
         let mut p = Pose {
             orientation: Q::from_euler_angles(0.2, -0.3, 0.1),

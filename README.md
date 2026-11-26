@@ -14,6 +14,14 @@ See [live controls](docs/live-biomech.md). The recorded anatomical viewer opens 
 `./scripts/view_biomech.sh`; see [viewer controls](docs/rust-viewer.md).
 
 
+## Wireless multi-view pose
+
+Use phones or other camera-equipped devices on the same Wi-Fi network to
+capture synchronized views and reconstruct body landmarks in metres. The Rust
+CLI serves the browser camera client over HTTPS, calibrates the camera rig
+with a printable ChArUco board, and streams 3D pose as NDJSON.
+See the [wireless setup and capture guide](docs/wireless-cameras.md).
+
 ## MediaPipe Pose (default)
 
 The default body model is OpenCV Zoo's [MediaPipe Pose ONNX export](https://github.com/opencv/opencv_zoo/tree/main/models/pose_estimation_mediapipe).
@@ -256,6 +264,12 @@ cargo run --release -- --record --camera 0 --model models/rtmw-m.onnx
 ```
 
 ## Upper-body focus (default)
+
+Each arm or leg needs at least two confidently tracked, on-screen joints before
+it can drive skeletal movement (shoulder/elbow/wrist or hip/knee/ankle). The
+confidence floor is `max(--threshold, 0.55)`. With less support, the limb retains
+its prior body-relative pose; hand detections cannot bypass this gate. Shoulders
+and hips remain available as torso observations.
 
 The torso spine is **assumed upright by default**. Pelvis-to-spine-to-chest bones
 stay vertical relative to the replay floor; torso forward/back and side lean are

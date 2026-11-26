@@ -29,6 +29,7 @@ mod tracking_pipeline;
 mod twin;
 #[cfg(test)]
 mod videopose3d;
+mod wireless;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
@@ -56,6 +57,8 @@ use std::{
     about = "Closest-person body, hand and foot estimation with OpenCV (CPU)"
 )]
 struct Args {
+    #[command(subcommand)]
+    command: Option<wireless::Command>,
     /// Restore full-body tracking; default focuses on the visible upper body.
     #[arg(long)]
     full_body: bool,
@@ -500,6 +503,9 @@ fn main() -> Result<()> {
     let mut args = Args::parse();
     opencv::core::set_num_threads(opencv_thread_budget(args.opencv_threads))?;
     accelerated::set_enabled(!args.no_acceleration);
+    if let Some(command) = args.command.take() {
+        return wireless::run(command);
+    }
     let live = args.live_biomech || live_alias_launched();
     if !live {
         ensure!(

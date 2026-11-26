@@ -258,6 +258,17 @@ impl PoseEstimator {
         self.hand_crop_wrists
     }
 
+    /// Use image measurements directly when alternating among calibrated views.
+    pub fn infer_multiview(&mut self, image: &Mat, bbox: Bbox) -> Result<Vec<Keypoint>> {
+        if self.mediapipe {
+            let (points, _) =
+                crate::mediapipe::infer(&mut self.net, &self.output_names, image, bbox, false)?;
+            Ok(points)
+        } else {
+            self.infer(image, bbox)
+        }
+    }
+
     pub fn infer(&mut self, image: &Mat, bbox: Bbox) -> Result<Vec<Keypoint>> {
         ensure!(!image.empty(), "Cannot estimate pose in an empty image");
         ensure!(
